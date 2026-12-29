@@ -3928,7 +3928,7 @@ def _ch_reset():
     for k in CHF:
         ss["c_" + k] = ""
     ss["c_no"] = next_challan_no(); ss["c_date"] = dt.date.today(); ss["c_mode"] = "Cash"
-    ss["c_frm"] = form_def("frm"); ss["c_to"] = form_def("to_main"); ss["c_lrs"] = []; ss["c_nos"] = ""; ss["edit_ch"] = None; ss["c_pick_truck"] = None
+    ss["c_lrs"] = []; ss["c_nos"] = ""; ss["edit_ch"] = None; ss["c_pick_truck"] = None
 
 def _ch_edit_cb(no):
     ss = st.session_state; ch = challan_get(no)
@@ -3956,6 +3956,8 @@ def _ch_add_cb(free, how):
     ss = st.session_state; cur = list(ss.get("c_lrs") or []); fk = {_norm_no(r["lr_no"]): r for r in free}; miss = []
     if how == "none":
         ss["c_lrs"] = []; return
+    if how == "to" and not str(ss.get("c_to") or "").strip():
+        ss["chmsg"] = ("warning", "Pehle upar 'To' bharein, phir us jagah wali GR judengi."); return
     if how == "all":
         want = list(fk)
     elif how == "to":
