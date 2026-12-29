@@ -4377,6 +4377,7 @@ _img_restore()
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 " + (cfg("COMPANY_HI") or cfg("COMPANY_NAME")), anchor=False)
 st.caption("LR (G.R.), Challan aur Hisab")
+st.title("🎤 बोलकर या फॉर्म भरकर LR बनाएं")
 # ---------- 💾 Backup / Restore (saara data ek file mein; password kabhi file mein nahi jaata) ----------
 def _bk_skip(k):
     k = str(k or "")
