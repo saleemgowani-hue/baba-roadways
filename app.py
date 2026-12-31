@@ -26,7 +26,7 @@ DEFAULTS = {   # Company Details mein kuch na ho to ye chhapta hai (LR aur chall
     "MOBILES": "9839989407, 7007522133, 7355792801", "EMAIL": "", "JURISDICTION": "Kanpur", "DELIVERY_AT": "ANPARA OFFICE",
     "ROUTES_HEAD": "KANPUR TO", "ROUTES_MAIN": "Rabertsganj;Churk;Chopan;Dala, Obera;Renukut;Turra (Pepry)",
     "ROUTES_DAILY": "Ranu Sagar;Anpara;Shakti Nagar;Kota;Beena;Badhan;Jayant;Sigrauli;Nava Nagar",
-    "LR_COPIES": "DRIVER COPY,CONSIGNOR COPY", "LR_PAPER": "A4-2", "LR_LANG": "Hindi", "STAT_DEFAULT": "30",
+    "LR_COPIES": "DRIVER COPY,CONSIGNOR COPY", "LR_PAPER": "A4-2", "NAME_LANG": "English", "STAT_DEFAULT": "30",
     "LR_START": "6328", "CHALLAN_START": "3643", "BILL_START": "1", "BILL_HSN": "996791", "BILL_TERMS": "",
     "BILL_TITLE": "TRANSPORTATION FOR", "BILL_HEAD": "FREIGHT BILL",
 }
@@ -305,7 +305,7 @@ ftype (one of "To Pay", "Paid", "TBB", or ""; TBB means "to be billed"), freight
 If a weight has no unit said, leave its unit "". Write names, places, goods and packing in @LANG@; keep numbers in digits 0-9 and codes in English. Text: """
 
 def lang_txt():
-    return "English letters" if cfg("LR_LANG", "Hindi") == "English" else "Hindi (Devanagari script)"
+    return "English letters" if cfg("NAME_LANG", "English") == "English" else "Hindi (Devanagari script)"
 
 def extract(text):
     if S.get("GEMINI_API_KEY"):
@@ -397,13 +397,13 @@ PLACES_EN = ["Kanpur", "Anpara", "Robertsganj", "Churk", "Chopan", "Dala", "Obra
 
 def form_def(k):
     """Naye form mein pehle se bhare khane."""
-    hi = cfg("LR_LANG", "Hindi") != "English"
+    hi = cfg("NAME_LANG", "English") != "English"
     return {"stat": cfg("STAT_DEFAULT"), "delivery": cfg("DELIVERY_AT"), "frm": "कानपुर" if hi else "Kanpur", "to_main": "अनपरा" if hi else "Anpara"}.get(k, "")
 
 @st.cache_data(ttl=60, show_spinner=False)
 def place_names():
     """From / To dropdown ke liye purane LR ki jagah ke naam."""
-    seen = {_pkey(x): x for x in (PLACES_EN if cfg("LR_LANG", "Hindi") == "English" else PLACES_HI)}
+    seen = {_pkey(x): x for x in (PLACES_EN if cfg("NAME_LANG", "English") == "English" else PLACES_HI)}
     try:
         for x in lr_all():
             for n in (x.get("frm"), x.get("to")):
@@ -994,10 +994,78 @@ def draw_logo(c, x, y, w, rgb):
     c.restoreState()
 
 # ---------- LR PDF (Baba Roadways ki G.R. copy jaisa, lal form) ----------
-K = 595.28 / 1600          # 1 unit = chhapi copy ki photo ka 1 pixel
-PW, PH = 1600 * K, 1130 * K
-RED = (0.78, 0.20, 0.25); INK = (0.05, 0.10, 0.45)   # RED = chhapa hua form, INK = bhari hui details
-PINK = (0.97, 0.84, 0.85)
+PW, PH = 595.28, 420.0     # A5 aada
+NAVY = (0.09, 0.15, 0.36); ACC = (0.84, 0.22, 0.24); INK = (0.07, 0.09, 0.16)   # gehra neela / lal / bhari hui details
+GREY = (0.42, 0.46, 0.54); LINE = (0.80, 0.83, 0.88); TINT = (0.945, 0.955, 0.98)
+
+def pdf_fonts():
+    """Modern font (Mukta) English ke liye bhi; na mile to Helvetica."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    try:
+        for k in ("Regular", "Bold", "ExtraBold"):
+            if "Mukta-" + k not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont("Mukta-" + k, os.path.join(_HERE, "fonts", f"Mukta-{k}.ttf")))
+        return "Mukta-Regular", "Mukta-Bold", "Mukta-ExtraBold"
+    except Exception:
+        return "Helvetica", "Helvetica-Bold", "Helvetica-Bold"
+
+class ModernPen:
+    """LR aur Challan dono ka ek jaisa design. y upar se neeche naapte hain."""
+    def __init__(self, c, H):
+        self.c, self.H = c, H; self.R, self.B, self.X = pdf_fonts()
+    def T(self, x, y, s, sz=8, f=None, al="l", maxw=None, rgb=INK):
+        s = re.sub(r"\s+", " ", str(s or "")).strip(); f = f or self.R
+        if not s:
+            return 0
+        w = gwidth(s, f, sz); hs = 1.0
+        if maxw and w > maxw:      # lamba ho to pehle patla, phir chhota
+            q = maxw / w
+            if q < .85:
+                sz *= q / .85; q = .85
+            hs = q; w = gwidth(s, f, sz) * hs
+        self.c.setFillColorRGB(*rgb); gdraw(self.c, x - (w / 2 if al == "c" else w if al == "r" else 0), self.H - y, s, f, sz, hs)
+        return w
+    def wrap(self, x, y, s, sz, width, step, nmax, f=None, rgb=INK):
+        f = f or self.B; s = re.sub(r"\s+", " ", str(s or "")).strip(); ls = gsplit(s, f, sz, width) if s else []
+        while len(ls) > nmax and sz > 5.5:
+            sz -= .4; ls = gsplit(s, f, sz, width)
+        if len(ls) > nmax:
+            ls = ls[:nmax - 1] + [" ".join(ls[nmax - 1:])]
+        for i, t in enumerate(ls):
+            self.T(x, y + i * step, t, sz, f, "l", width, rgb)
+    def L(self, x1, y1, x2, y2, w=.6, rgb=LINE):
+        self.c.setStrokeColorRGB(*rgb); self.c.setLineWidth(w); self.c.line(x1, self.H - y1, x2, self.H - y2)
+    def box(self, x1, y1, x2, y2, r=4, fill=None, line=LINE, w=.7):
+        if fill:
+            self.c.setFillColorRGB(*fill)
+        if line:
+            self.c.setStrokeColorRGB(*line); self.c.setLineWidth(w)
+        self.c.roundRect(x1, self.H - y2, x2 - x1, y2 - y1, r, stroke=1 if line else 0, fill=1 if fill else 0)
+    def field(self, x, y, lab, v, sz=10, maxw=None, rgb=INK):
+        self.T(x, y, lab.upper(), 5.8, self.B, "l", maxw, GREY); self.T(x, y + sz * .5 + 7.5, v, sz, self.B, "l", maxw, rgb)
+    def head(self, M, W, title, right, k=1.0):
+        """Logo, company ka naam, pata; daayein document ka naam."""
+        c = self.c; c.setFillColorRGB(*NAVY); c.rect(0, self.H - 6 * k, W, 6 * k, stroke=0, fill=1)
+        c.setFillColorRGB(*ACC); c.rect(W * .72, self.H - 6 * k, W * .28, 6 * k, stroke=0, fill=1)
+        draw_logo(c, M, self.H - 45 * k, 62 * k, NAVY); x = M + 72 * k; rw = 142 * k; mw = W - M - rw - 10 - x
+        self.T(x, 33 * k, cfg("COMPANY_NAME").upper(), 23 * k, self.X, "l", mw, NAVY)
+        self.T(x, 43.5 * k, cfg("TAGLINE"), 7.6 * k, self.B, "l", mw, ACC)
+        self.T(x, 53.5 * k, cfg("COMPANY_ADDRESS"), 7 * k, self.R, "l", mw, GREY)
+        bo = " ".join(t for t in (cfg("BO_NAME"), cfg("BO_MOBILE")) if t)
+        self.T(x, 63 * k, "   |   ".join(t for t in (("H.O. : " + cfg("MOBILES")) if cfg("MOBILES") else "", bo) if t), 7 * k, self.R, "l", mw, GREY)
+        self.box(W - M - rw, 15 * k, W - M, 35 * k, 4 * k, NAVY, None); self.T(W - M - rw / 2, 29 * k, title, 11 * k, self.X, "c", rw - 10, (1, 1, 1))
+        self.T(W - M, 45.5 * k, right, 7.4 * k, self.B, "r", rw, ACC)
+        self.T(W - M, 55 * k, f"{cfg('REG_LABEL')}: {cfg('GSTIN')}" if cfg("GSTIN") else "", 6.6 * k, self.R, "r", rw + 20, GREY)
+        self.L(M, 70 * k, W - M, 70 * k, .8, NAVY)
+
+PLACE_EN = {}
+def eng_place(s):
+    """Purani LR / challan mein Hindi mein likhi jagah -> English."""
+    if not PLACE_EN:
+        PLACE_EN.update({_pkey(h): e for h, e in zip(PLACES_HI, PLACES_EN)})
+    return PLACE_EN.get(_pkey(s), s) if HI_RE.search(str(s or "")) else s
+
 PAPERS = {"A4-2": "A4 par 2 copy (upar-neeche)", "A4": "A4 par 1 badi copy", "A5": "A5 kaagaz"}
 
 def lr_paper(raw):
@@ -1020,194 +1088,98 @@ def lr_paper(raw):
     return out.tobytes(garbage=3, deflate=True)
 
 def make_pdf(d):
-    """Baba Roadways ki chhapi G.R. copy jaisa LR."""
+    """LR / G.R. - modern design, English mein. Har copy ek A5 page."""
     from reportlab.lib.utils import ImageReader
     buf = io.BytesIO(); c = HiCanvas(buf, pagesize=(PW, PH)); c.setTitle(f"GR {d.get('lr_no', '')}")
-    H, HB = "Helvetica", "Helvetica-Bold"
-    X = lambda x: x * K
-    Y = lambda y: PH - y * K
-    def T(x, y, s, sz=8.5, f=HB, al="l", maxw=None, rgb=RED, kind=None, span=None):
-        s = str(s or "").strip()
-        if not s:
-            return
-        w = gwidth(s, f, sz, kind); hs = 1.0
-        if span:                       # chhapi copy jitni chaudai mein phailao
-            hs = min(1.6, span * K / w)
-        elif maxw and w > maxw * K:    # lamba ho to pehle patla, phir chhota
-            q = maxw * K / w
-            if q < 0.8:
-                sz *= q / 0.8; q = 0.8
-            hs = q
-        w = gwidth(s, f, sz, kind) * hs
-        c.setFillColorRGB(*rgb); gdraw(c, X(x) - (w / 2 if al == "c" else w if al == "r" else 0), Y(y), s, f, sz, hs, kind)
-    def V(x, y, s, sz=10.5, al="l", maxw=None):
-        T(x, y, s, sz, HB, al, maxw, INK)
-    def VW(x, y, s, sz, width, step, nmax, al="l"):
-        s = re.sub(r"\s+", " ", str(s or "")).strip()
-        ls = gsplit(s, HB, sz, width * K) if s else []
-        while len(ls) > nmax and sz > 5:
-            sz -= 0.4; ls = gsplit(s, HB, sz, width * K)
-        if len(ls) > nmax:
-            ls = ls[:nmax - 1] + [" ".join(ls[nmax - 1:])]
-        for i, ln in enumerate(ls):
-            V(x, y + i * step, ln, sz, al, width)
-        return len(ls)
-    def L(x1, y1, x2, y2, w=0.9, dash=None):
-        c.setStrokeColorRGB(*RED); c.setLineWidth(w)
-        if dash:
-            c.setDash(dash)
-        c.line(X(x1), Y(y1), X(x2), Y(y2)); c.setDash()
-    def R(x1, y1, x2, y2, r=10, w=1.0, fill=None):
-        c.setStrokeColorRGB(*RED); c.setLineWidth(w)
-        if fill:
-            c.setFillColorRGB(*fill)
-        c.roundRect(X(x1), Y(y2), (x2 - x1) * K, (y2 - y1) * K, r * K, stroke=1, fill=1 if fill else 0)
-    def money(xr, xp, y, v, sz=10.5, wmax=88):
-        n = num(v)
-        if n:
-            r_, p_ = f"{round(n + 1e-9, 2):.2f}".split(".")
-            V(xr, y, inr(int(r_))[:-3], sz, "r", wmax); V(xp, y, p_, sz, "c", 28 if wmax < 80 else 44)
+    p = ModernPen(c, PH); T, L, box, field, B, X_ = p.T, p.L, p.box, p.field, p.B, p.X
     try:
         dd = dt.date.fromisoformat(str(d.get("date"))).strftime("%d-%m-%Y")
     except ValueError:
         dd = str(d.get("date") or "")
-    allc = lr_all_copies() or ["DRIVER COPY"]
+    M, E, WH = 18, PW - 18, (1, 1, 1); tot, grand = round(lr_total(d) - num(d.get("gst")), 2), lr_total(d)
+    wt = re.sub(r"\s*KG$", " KG", wtxt(d), flags=re.I); ft = d.get("ftype") or "To Pay"
     for COPY in lr_copy_list():
-        COPY = COPY or allc[0]
+        COPY = COPY or (lr_all_copies() or [""])[0]
         c.setFillColorRGB(1, 1, 1); c.rect(0, 0, PW, PH, fill=1, stroke=0)
-        # ---- upar ----
-        T(38, 34, cfg("REG_LABEL"), 7.6, H, maxw=270); T(38, 66, cfg("GSTIN"), 9, maxw=270)
-        box = (allc + ["", ""])[:2]
-        R(38, 82, 292, 204, 8); L(38, 143, 292, 143)
-        for i, nm in enumerate(box):
-            if nm and nm == COPY:      # ye page kis copy ka hai
-                c.setFillColorRGB(*PINK); c.rect(X(42), Y(200 if i else 140), 246 * K, 54 * K, stroke=0, fill=1)
-            T(165, 108 + 61 * i, nm, 8, H, "c", 240); T(165, 134 + 61 * i, ("WHITE PAPER", "YELLOW PAPER")[i] if nm else "", 8.6, HB, "c", 240)
-        if COPY not in box:
-            T(1540, 112, COPY, 8, HB, "r", 300)
-        nm = cfg("COMPANY_HI") or cfg("COMPANY_NAME")
-        c.setFillColorRGB(*RED); sz = 46.0 if HI_RE.search(nm) else 34.0
-        hs = min(1.45, 855 * K / gwidth(nm, HB, sz, "ExtraBold")); w = gwidth(nm, HB, sz, "ExtraBold") * hs
-        gdraw(c, X(752) - w / 2, Y(122), nm, HB, sz, hs, "ExtraBold")
-        T(752, 160, cfg("TAGLINE"), 11, HB, "c", span=758)
-        T(752, 196, cfg("HO_LINE"), 9, HB, "c", 860)
-        T(645, 236, cfg("LR_ADDR"), 11, HB, "c", 1210)
-        T(1540, 48, cfg("BO_NAME"), 9.5, HB, "r", 330); T(1540, 80, f"(M) {cfg('BO_MOBILE')}" if cfg("BO_MOBILE") else "", 9.5, HB, "r", 330)
-        R(1262, 122, 1545, 318, 8); L(1262, 186, 1545, 186); L(1262, 252, 1545, 252)
-        T(1274, 162, "CN No.", 8); V(1366, 164, d.get("cn_no"), 10.5, maxw=170)
-        T(1274, 226, "G. R. NO.", 8); V(1388, 230, d.get("lr_no"), 15, maxw=152)
-        T(1274, 292, "Date", 8.5); V(1340, 294, dd, 11.5, maxw=198)
-        # ---- baayin patti ----
-        R(38, 250, 302, 1096, 16)
-        T(170, 292, "CONSIGNMENT", 11, HB, "c", 240); T(170, 330, "NOTE", 11, HB, "c")
-        r1 = [x.strip() for x in cfg("ROUTES_MAIN").split(";") if x.strip()]; r2 = [x.strip() for x in cfg("ROUTES_DAILY").split(";") if x.strip()]
-        T(170, 374, "Our Main Routes", 10, HB, "c", 240); T(170, 412, cfg("ROUTES_HEAD"), 10.5, HB, "c", 240)
-        st_ = min(38, (1070 - 440 - 76) / max(1, len(r1) + len(r2)))
-        y = 452
-        def bullets(ls, y):
-            for t in ls:
-                c.setFillColorRGB(*RED); c.circle(X(56), Y(y - 8), 4 * K, stroke=0, fill=1); T(70, y, t, 9.2, H, maxw=222); y += st_
-            return y
-        y = bullets(r1, y)
-        c.setFillColorRGB(0.86, 0.36, 0.42); c.roundRect(X(50), Y(y + 26), 240 * K, 44 * K, 8 * K, stroke=0, fill=1)
-        T(170, y + 14, "DAILY SERVICE", 10, HB, "c", 220, (1, 1, 1)); bullets(r2, y + 62)
-        # ---- from / to / party ----
-        R(312, 250, 780, 310, 8); R(786, 250, 1256, 310, 8)
-        T(326, 290, "FROM", 11); V(585, 291, d.get("frm"), 13, "c", 370); T(798, 290, "TO", 11); V(1050, 291, d.get("to"), 13, "c", 390)
-        R(312, 326, 1545, 436, 12); L(922, 326, 922, 436)
-        for x0, x1, lab, who in ((334, 905, "Consignor", "consignor"), (940, 1528, "Consignee", "consignee")):
-            T(x0, 368, lab, 9); L(x0 + 124, 373, x1, 373, .6, [.8, 1.6]); V(x0 + 134, 366, d.get(who), 12, maxw=x1 - x0 - 138)
-            T(x0, 416, "GST No.", 8.6); L(x0 + 92, 421, x1, 421, .6, [.8, 1.6]); V(x0 + 100, 415, d.get(who + "_gst"), 10, maxw=x1 - x0 - 104)
-        # ---- table ----
-        R(312, 446, 1545, 512, 8)
-        for x, a, b in ((361, "No. of", "Package"), (455, "Method", "of Pkgs."), (665, "Description of goods as", "said to be contained"), (885, "Actual", "Weight")):
-            mw = {361: 92, 455: 86, 665: 320, 885: 104}[x]
-            T(x, 473, a, 8, HB, "c", mw); T(x, 498, b, 8, HB, "c", mw)
-        T(1064, 476, "CHARGES", 8.6, HB, "c"); T(1098, 502, "Rs.", 7.6, HB, "c"); T(1168, 502, "P.", 7.6, HB, "c")
-        PAY = (("Paid", 1195, 1272, 1306), ("To Pay", 1306, 1391, 1425), ("TBB", 1425, 1511, 1545))
-        for k, x0, xm, x1 in PAY:
-            T((x0 + x1) / 2, 476, "To Be Billed" if k == "TBB" else k, 8.2, HB, "c", x1 - x0 - 8)
-            T((x0 + xm) / 2, 502, "Rs.", 7.6, HB, "c"); T((xm + x1) / 2, 502, "P.", 7.6, HB, "c")
-            L(xm, 512, xm, 806)
-            if x0 > 1195:
-                L(x0, 446, x0, 806)
-        BOT = 1012
-        for x in (411, 501, 830, 940):
-            L(x, 446, x, BOT)
-        L(312, 512, 312, BOT); L(1045, 512, 1045, BOT); L(1142, 512, 1142, BOT); L(1195, 446, 1195, BOT)
-        c.setFillColorRGB(*PINK); c.rect(X(940), Y(BOT), 105 * K, (BOT - 928) * K, stroke=0, fill=1)
-        rows = [(512, 640, None, d.get("freight")), (640, 698, "Handling", d.get("hamali")), (698, 756, "Statical", d.get("stat")),
-                (756, 814, "P.F.", d.get("pf")), (814, 870, "Total", None), (870, 928, "G.S.T.", d.get("gst")), (928, BOT, None, None)]
-        tot, grand = round(lr_total(d) - num(d.get("gst")), 2), lr_total(d)
-        for y0, y1, lab, v in rows:
-            L(940, y1, 1195, y1); ym = (y0 + y1) / 2 + 9
-            if lab:
-                T(950, ym, lab, 8.6, maxw=92)
-            if y0 == 512:
-                T(950, 548, "Freight", 8.6); T(950, 584, "@", 8.6); T(950, 618, "Per", 8.6)
-                rt = num(d.get("rate"))
-                if rt:
-                    V(1038, 584, f"{rt:g}", 9, "r", 60); V(1038, 618, {"BAG": "Nag", "KG": "Kgs.", "MT": "Ton", "FIXED": "Fixed"}.get(d.get("runit"), ""), 8.6, "r", 54)
-                else:
-                    T(1038, 584, "P.", 8.6, al="r"); T(1038, 618, "Kgs.", 8.6, al="r")
-                ym = 586
-            if lab == "Total":
-                v = tot
-            if y0 == 928:
-                T(992, 966, "GRAND", 9.4, HB, "c", 98); T(992, 996, "TOTAL", 9.4, HB, "c", 98); v = grand; ym = 984
-            money(1136, 1168, ym, v, 11.5 if y0 == 928 else 10.5)
-        L(312, 930, 940, 930); L(312, BOT, 1195, BOT)
-        ft = d.get("ftype") or "To Pay"
-        for k, x0, xm, x1 in PAY:
-            if k == ft:
-                money(xm - 4, (xm + x1) / 2, 586, grand, 10.5, xm - x0 - 8)
-        # maal
-        items = d.get("items") or []
-        n = max(1, len(items)); slot = min(58, 170 / max(1, n - 1)); fs = 11 if n <= 4 else 9.5
-        y = 546
+        p.head(M, PW, "CONSIGNMENT NOTE", COPY)
+        if d.get("cn_no"):
+            T(E, 64.5, f"CN No.: {d['cn_no']}", 7.4, B, "r", 140)
+        # ---- number / date / from / to ----
+        box(M, 76, E, 104, 5, TINT, None)
+        field(M + 8, 84.5, "G.R. No.", d.get("lr_no"), 13, 76, ACC); field(108, 84.5, "Date", dd, 10.5, 62)
+        field(180, 84.5, "From", eng_place(d.get("frm")), 11, 126); field(314, 84.5, "To", eng_place(d.get("to")), 11, 126)
+        field(448, 84.5, "Truck No.", d.get("truck"), 10.5, 126)
+        for x in (101, 173, 307, 441):
+            L(x, 81, x, 99)
+        # ---- party ----
+        mid = PW / 2
+        for x0, x1, lab, k in ((M, mid - 4, "Consignor", "consignor"), (mid + 4, E, "Consignee", "consignee")):
+            box(x0, 109, x1, 146); c.setFillColorRGB(*(NAVY if k == "consignor" else ACC)); c.rect(x0, PH - 141, 2.4, 27, stroke=0, fill=1)
+            T(x0 + 9, 118, lab.upper(), 5.8, B, rgb=GREY); T(x0 + 9, 130.5, d.get(k), 11.5, B, maxw=x1 - x0 - 18)
+            T(x0 + 9, 141, "GSTIN: " + (str(d.get(k + "_gst") or "").strip() or "-"), 7, maxw=x1 - x0 - 18, rgb=GREY)
+        # ---- maal ----
+        SX, top, bot = 396, 151, 301                # SX: yahan tak maal, uske baad charges
+        box(M, top, SX - 6, bot); box(M, top, SX - 6, top + 16, 4, NAVY, None); c.setFillColorRGB(*NAVY); c.rect(M, PH - top - 16, SX - 6 - M, 6, stroke=0, fill=1)
+        cx = [M, 66, 126, 326, SX - 6]
+        for i, h in enumerate(("PACKAGES", "PACKING", "DESCRIPTION (SAID TO CONTAIN)", "WEIGHT")):
+            T((cx[i] + cx[i + 1]) / 2 if i != 2 else cx[2] + 7, top + 11, h, 6.4, B, "l" if i == 2 else "c", cx[i + 1] - cx[i] - 5, WH)
+        for x in cx[1:-1]:
+            L(x, top + 16, x, bot - 34)
+        items = d.get("items") or []; n = max(1, len(items)); slot = min(22, 100 / n); fs = 10 if n <= 4 else 8.6 if n <= 8 else 7
+        y = top + 16 + min(14, slot * .7)
         for it in items:
-            nl = max(1, int(slot // 26))
-            V(361, y, it.get("packages"), fs, "c", 90)
-            VW(456, y, it.get("packing"), fs, 84, 24, nl, "c")
-            VW(512, y, it.get("descr"), fs, 310, 26, nl)
-            y += slot
-        V(885, 546, re.sub(r"\s*KG$", " kg", wtxt(d), flags=re.I), 10.5, "c", 94)
-        T(885, 958, "Total", 7.6, HB, "c"); V(885, 992, re.sub(r"\s*KG$", " kg", wtxt(d), flags=re.I), 9.5, "c", 102)
-        y2 = 800
-        for lab, v in (("E-Way Bill", re.sub(r"(\d{4})(?=\d)", r"\1 ", re.sub(r"\s+", "", str(d.get("ewb") or "")))), ("Truck", d.get("truck")), ("Remarks", d.get("remarks"))):
-            if v:
-                T(512, y2, lab + ":", 7, H)
-                if lab == "Remarks":
-                    VW(612, y2, v, 9, 212, 24, 2)
-                else:
-                    V(612, y2, v, 10, maxw=212)
-                y2 += 36
-        c.setFillColorRGB(1, 1, 1); c.rect(X(408), Y(1010), 6 * K, 78 * K, stroke=0, fill=1)   # neeche Invoice No. ka khana ek hi hai
-        T(406, 954, "INVOICE NO.", 7.8, HB, "c", 180)
-        V(406, 994, d.get("invoice"), 10.5, "c", 182); T(665, 954, "VALUE", 7.8, HB, "c"); V(665, 994, (inr(num(d["value"]))[:-3] if re.fullmatch(r"[\d,]+", str(d.get("value") or "")) else d.get("value")), 10.5, "c", 320)
-        # QR: scan karne par yahi LR khulta hai
+            nl = max(1, int(slot // (fs + .6)))
+            T((cx[0] + cx[1]) / 2, y, it.get("packages"), fs, B, "c", 44); T((cx[1] + cx[2]) / 2, y, it.get("packing"), fs, p.R, "c", 56)
+            p.wrap(cx[2] + 7, y, it.get("descr"), fs, cx[3] - cx[2] - 14, fs + .6, nl); y += slot
+        T((cx[3] + cx[4]) / 2, top + 30, wt, 10, B, "c", 58)
+        L(M, bot - 34, SX - 6, bot - 34)
+        ew = re.sub(r"(\d{4})(?=\d)", r"\1 ", re.sub(r"\s+", "", str(d.get("ewb") or ""))); v_ = str(d.get("value") or "")
+        field(M + 8, bot - 25, "Invoice No.", d.get("invoice"), 9.5, 92); field(126, bot - 25, "Value of goods", ("Rs. " + inr(num(v_))[:-3]) if re.fullmatch(r"[\d,]+", v_) else v_, 9.5, 100)
+        field(236, bot - 25, "E-Way Bill No.", ew, 9.5, 146)
+        for x in (119, 229):
+            L(x, bot - 30, x, bot - 5)
+        # ---- charges ----
+        rt = num(d.get("rate")); per = {"BAG": "Pkg", "KG": "Kg", "MT": "Ton", "FIXED": "Fixed"}.get(d.get("runit"), "")
+        box(SX, top, E, bot); box(SX, top, E, top + 16, 4, NAVY, None); c.setFillColorRGB(*NAVY); c.rect(SX, PH - top - 16, E - SX, 6, stroke=0, fill=1)
+        T(SX + 8, top + 11, "CHARGES", 6.4, B, rgb=WH); T(E - 8, top + 11, "AMOUNT (RS.)", 6.4, B, "r", rgb=WH)
+        y = top + 30
+        for lab, v, bold in (("Freight" + (f"  (@ {rt:g} / {per})" if rt and per and per != "Fixed" else ""), num(d.get("freight")), 0), ("Handling", num(d.get("hamali")), 0), ("Statistical", num(d.get("stat")), 0),
+                             ("P.F.", num(d.get("pf")), 0), ("Total", tot, 1), ("G.S.T.", num(d.get("gst")), 0)):
+            T(SX + 8, y, lab, 8.2, B if bold else p.R, maxw=110, rgb=INK if bold else GREY); T(E - 8, y, inr(v) if v else "-", 9, B, "r", 68)
+            L(SX + 8, y + 4.5, E - 8, y + 4.5, .4); y += 15.8
+        box(SX, bot - 25, E, bot, 4, ACC, None); T(SX + 8, bot - 9, "GRAND TOTAL", 9, X_, rgb=WH); T(E - 8, bot - 8.5, inr(grand), 13, X_, "r", 92, WH)
+        # ---- bhada kaise ----
+        w3 = (E - SX - 8) / 3
+        for i, (k, lab) in enumerate((("Paid", "PAID"), ("To Pay", "TO PAY"), ("TBB", "TO BE BILLED"))):
+            x = SX + i * (w3 + 4); on = k == ft
+            box(x, 306, x + w3, 323, 4, NAVY if on else None, NAVY if on else LINE); T(x + w3 / 2, 317.2, lab, 7, B, "c", w3 - 6, WH if on else GREY)
+        # ---- QR, delivery, sign ----
         try:
-            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 158.0; cq = qs / nq; qx, qy = 328, 744
-            c.setFillColorRGB(1, 1, 1); c.rect(X(qx - 13), Y(qy + qs + 12), (qs + 26) * K, (qs + 24) * K, stroke=0, fill=1)
+            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 74.0; cq = qs / nq; qx, qy = M + 3, 306
             c.setFillColorRGB(0, 0, 0)
             for r_, row_ in enumerate(mat):
-                for k_, v_ in enumerate(row_):
-                    if v_:
-                        c.rect(X(qx + k_ * cq), Y(qy + (r_ + 1) * cq), cq * K + .04, cq * K + .04, stroke=0, fill=1)
+                for k_, vv in enumerate(row_):
+                    if vv:
+                        c.rect(qx + k_ * cq, PH - (qy + (r_ + 1) * cq), cq + .04, cq + .04, stroke=0, fill=1)
+            T(qx + qs / 2, 386.5, "Scan to view LR", 5.8, B, "c", rgb=GREY)
         except Exception:
             pass
-        # ---- neeche ----
-        L(1195, 806, 1545, 806); T(1370, 842, "G.S.T. TAX PAID BY CONSIGNEE", 8.8, HB, "c", 336); L(1195, 858, 1545, 858); L(1545, 512, 1545, 858)
-        T(1210, 900, "Delivery at", 8.8); T(1540, 900, d.get("delivery") or cfg("DELIVERY_AT"), 10, HB, "r", 206, INK if d.get("delivery") and d.get("delivery") != cfg("DELIVERY_AT") else RED); L(1328, 906, 1545, 906, .6, [.8, 1.6])
-        T(1210, 954, "Address", 8.8); L(1306, 959, 1545, 959, .6, [.8, 1.6]); V(1314, 952, d.get("daddr"), 9.5, maxw=228)
-        T(1210, 1006, "Phone No.", 8.8); L(1330, 1011, 1545, 1011, .6, [.8, 1.6]); V(1338, 1004, d.get("dphone"), 10, maxw=202)
-        T(1210, 1086, "Booking Clerk", 8.8); L(1356, 1091, 1545, 1091, .6, [.8, 1.6])
+        dx = 110
+        field(dx, 314, "Delivery at", d.get("delivery") or cfg("DELIVERY_AT"), 9.5, 150); field(dx + 160, 314, "Phone No.", d.get("dphone"), 9.5, 120)
+        T(dx, 338, "ADDRESS", 5.8, B, rgb=GREY); p.wrap(dx, 348, d.get("daddr"), 8.4, 280, 9.5, 1)
+        T(dx, 359, "REMARKS", 5.8, B, rgb=GREY); p.wrap(dx, 369, d.get("remarks"), 8.4, 280, 9.5, 1)
+        p.wrap(dx, 379.5, "Note: Consignee should check the goods while taking delivery and is responsible for illegal goods. Destination central will be charged extra. G.S.T. tax paid by consignee.", 6, 288, 7, 2, p.R, GREY)
         if d.get("sign", True):
-            for f_, x_, w_ in ((STAMP, 1000, 200), (SIGN, 1356, 186)):
+            for f_, x_, w_ in ((STAMP, SX, 78), (SIGN, SX + 82, E - SX - 82)):
                 if os.path.exists(f_):
-                    c.drawImage(ImageReader(f_), X(x_), Y(1090), w_ * K, 72 * K, preserveAspectRatio=True, anchor="c", mask="auto")
-        T(322, 1046, "Note : Consignee should check the goods while taking delivery and he is", 7.8, H, maxw=860)
-        T(322, 1076, "responsible for illegal goods destination central will charged extra.", 7.8, H, maxw=860)
+                    c.drawImage(ImageReader(f_), x_, PH - 371, w_, 42, preserveAspectRatio=True, anchor="c", mask="auto")
+        L(SX + 82, 373, E, 373, .7, GREY); T((SX + 82 + E) / 2, 382, "Booking Clerk", 7, B, "c", rgb=GREY)
+        T(SX, 333, "For " + cfg("COMPANY_NAME").upper(), 6.4, B, maxw=E - SX, rgb=NAVY)
+        # ---- routes ----
+        rl = [x.strip() for x in (cfg("ROUTES_MAIN") + ";" + cfg("ROUTES_DAILY")).split(";") if x.strip()]
+        if rl:
+            box(M, 390, E, 407, 4, TINT, None); w0 = T(M + 7, 401, "DAILY SERVICE", 6.4, X_, rgb=ACC)
+            T(M + 13 + w0, 401, cfg("ROUTES_HEAD").title().replace(" To", " to") + " " + "  •  ".join(dict.fromkeys(rl)), 6.4, maxw=E - M - w0 - 20, rgb=NAVY)
         c.showPage()
     c.save()
     return lr_paper(buf.getvalue())
@@ -3675,112 +3647,99 @@ def challan_save(ch, editing=False):
 BLUE_ = (0.20, 0.24, 0.52)
 
 def challan_pdf(ch, rows, cost=True):
-    """Baba Roadways ka Goods Challan, A4. GR zyada hon to agla page, 'pichhla jod' ke saath."""
-    W, H = 595.0, 842.0
+    """Goods Challan - modern design, English mein, A4. GR zyada hon to agla page, pichhle jod ke saath."""
+    W, H, M = 595.0, 842.0, 24
+    E, WH = W - M, (1, 1, 1)
     buf = io.BytesIO(); c = HiCanvas(buf, pagesize=(W, H)); c.setTitle(f"Challan {ch['no']}")
-    R_, B_ = "Helvetica", "Helvetica-Bold"
-    def T(x, y, s, sz=8.5, f=B_, al="l", maxw=None, rgb=BLUE_):
-        s = str(s or "").strip()
-        if not s:
-            return
-        w = gwidth(s, f, sz); hs = 1.0
-        if maxw and w > maxw:
-            q = maxw / w
-            if q < .8:
-                sz *= q / .8; q = .8
-            hs = q; w = gwidth(s, f, sz) * hs
-        c.setFillColorRGB(*rgb); gdraw(c, x - (w / 2 if al == "c" else w if al == "r" else 0), H - y, s, f, sz, hs)
-    V = lambda x, y, s, sz=9.5, al="l", maxw=None: T(x, y, s, sz, B_, al, maxw, (0.02, 0.05, 0.35))
-    def L(x1, y1, x2, y2, w=.7, dash=None):
-        c.setStrokeColorRGB(*BLUE_); c.setLineWidth(w)
-        if dash:
-            c.setDash(dash)
-        c.line(x1, H - y1, x2, H - y2); c.setDash()
-    CX = [22, 65, 103, 134, 226, 318, 360, 400, 432, 462, 494, 537, 573]   # khane
-    HD = ["G.R. No.", "Date", "No. of|Pkgs.", "भेजने वाले", "पाने वाले", "वजन", "भाड़ा", "लेबर", "S.C.", "P.F.", "कुल भाड़ा|Rs.", "PAID|Rs."]
-    TOP, RH, N = 212, 17.6, 32          # N = ek page par kul line
-    foot = [("गाड़ी भाड़ा", num(ch.get("hire"))), ("पी.एफ.", num(ch.get("pfc"))), ("लेबर", num(ch.get("lab")))] if cost and ch_cost(ch) else []
-    tail = (2 + len(foot) + 1 + (2 if num(ch.get("adv")) else 0)) if foot else 1
+    p = ModernPen(c, H); T, L, box, field, B, X_ = p.T, p.L, p.box, p.field, p.B, p.X
+    CX = [M, 62, 96, 122, 217, 312, 351, 393, 423, 451, 483, 529, E]
+    HD = ["G.R. No.", "Date", "Pkgs", "Consignor", "Consignee", "Weight", "Freight", "Labour", "S.C.", "P.F.", "Total", "Paid"]
+    RH, TOP = 17.0, 186          # TOP = table ka upari kinara
+    extra = [(a, ch.get(k)) for a, k in (("Chassis No.", "chassis"), ("Engine No.", "engine")) if ch.get(k)]
+    if extra:
+        TOP += 24
+    foot_h = 128 if cost and ch_cost(ch) else 92     # aakhri page par neeche ke card
+    LAST = 782                                       # yahan se neeche sirf sign
+    fit = lambda y1: int((y1 - TOP - 20) // RH)
     pages, i = [], 0
     while True:
-        cap = N - (1 if pages else 0); left = len(rows) - i
-        if left + tail <= cap:
+        lead = 1 if pages else 0; left = len(rows) - i
+        if left + lead + 1 <= fit(LAST - foot_h):
             pages.append(rows[i:]); break
-        take = min(left, cap - 1); pages.append(rows[i:i + take]); i += take   # -1: neeche page ka jod
+        take = min(left, fit(LAST) - lead - 1)
+        pages.append(rows[i:i + take]); i += take
     try:
         dd = dt.date.fromisoformat(str(ch.get("date"))).strftime("%d-%m-%Y")
     except ValueError:
         dd = str(ch.get("date") or "")
-    m0 = lambda v: f"{v:g}" if v == int(v) else f"{v:.2f}"
+    m0 = lambda v: inr(v)[:-3] if v == int(v) else inr(v)
+    g0 = lambda v: f"{v:g}"
     done = []
     for pi, part in enumerate(pages):
-        T(W / 2, 28, "GOODS CHALLAN", 9, B_, "c"); c.setLineWidth(.8); c.setStrokeColorRGB(*BLUE_); c.rect(W / 2 - 46, H - 33, 92, 15)
-        T(573, 28, f"{cfg('BO_NAME')}  {cfg('BO_MOBILE')}", 8, B_, "r", 200)
-        T(22, 28, f"Page {pi + 1} / {len(pages)}" if len(pages) > 1 else "", 7.5, R_)
-        draw_logo(c, 30, H - 82, 84, BLUE_)
-        T(338, 78, cfg("COMPANY_NAME"), 42, "Times-BoldItalic", "c", 440)
-        T(W / 2, 100, cfg("CH_ADDR"), 9.4, B_, "c", 545)
-        def fld(x, y, lab, v, x2, sz=10):
-            T(x, y, lab, 8.8); a = x + gwidth(lab, B_, 8.8) + 4
-            L(a, y + 2.5, x2, y + 2.5, .5, [.7, 1.5]); V(a + 3, y, v, sz, maxw=x2 - a - 4)
-        fld(22, 122, "Challan No.", ch["no"], 180, 13); fld(430, 122, "Date", dd, 573, 11)
-        fld(22, 144, "From", ch.get("frm"), 200); fld(204, 144, "To", ch.get("to"), 380); fld(384, 144, "Truck No.", ch.get("truck"), 573, 11)
-        fld(22, 166, "Chassis No.", ch.get("chassis"), 150, 8); fld(154, 166, "Engine No.", ch.get("engine"), 290, 8); fld(294, 166, "Driver Name & Address", ch.get("driver"), 573)
-        fld(22, 188, "Name of Owner", ch.get("owner"), 340); fld(344, 188, "Through", ch.get("through"), 573)
-        y0, yh = TOP - 14, TOP + 14
+        p.head(M, W, "GOODS CHALLAN", f"Page {pi + 1} of {len(pages)}", 1.08)
+        box(M, 84, E, 116, 5, TINT, None)
+        field(M + 9, 93.5, "Challan No.", ch["no"], 15, 86, ACC); field(130, 93.5, "Date", dd, 11.5, 76); field(216, 93.5, "From", eng_place(ch.get("frm")), 11.5, 112)
+        field(336, 93.5, "To", eng_place(ch.get("to")), 11.5, 112); field(456, 93.5, "Truck No.", ch.get("truck"), 12, 106)
+        for x in (122, 208, 328, 448):
+            L(x, 90, x, 110)
+        w3 = (E - M - 12) / 3
+        for k, (lab, v) in enumerate((("Driver Name & Address", ch.get("driver")), ("Truck Owner", ch.get("owner")), ("Through", ch.get("through")))):
+            x = M + k * (w3 + 6); box(x, 122, x + w3, 150); field(x + 8, 131.5, lab, v or "-", 9.6, w3 - 16)
+        for k, (lab, v) in enumerate(extra):
+            T(M + 8 + k * 230, 166, f"{lab}:  {v}", 8, maxw=220, rgb=GREY)
+        T(M, TOP - 8, "CONSIGNMENTS LOADED", 8, X_, rgb=NAVY); T(E, TOP - 8, "S.C. = Statistical Charges   |   Amounts in Rs.   |   Weight in KG", 6.6, al="r", rgb=GREY)
+        box(M, TOP, E, TOP + 20, 4, NAVY, None)
         for k, h in enumerate(HD):
-            x = (CX[k] + CX[k + 1]) / 2; w = CX[k + 1] - CX[k] - 3; p = h.split("|")
-            for q, t in enumerate(p):
-                T(x, TOP + 3 + (q - (len(p) - 1) / 2) * 11, t, 8.2, B_, "c", w)
-        yb = yh + N * RH
-        for x in CX:
-            L(x, y0, x, yb, .8)
-        for k in range(N + 1):
-            L(CX[0], yh + k * RH, CX[-1], yh + k * RH, .45)
-        L(CX[0], y0, CX[-1], y0, 1)
-        ln = [0]
-        def put(vals, sz=8.6):
-            y = yh + ln[0] * RH + 12.2; ln[0] += 1
+            if k in (3, 4):
+                T(CX[k] + 5, TOP + 13.2, h, 7.6, B, rgb=WH)
+            elif k < 3:
+                T((CX[k] + CX[k + 1]) / 2, TOP + 13.2, h, 7.6, B, "c", CX[k + 1] - CX[k] - 3, WH)
+            else:
+                T(CX[k + 1] - 4, TOP + 13.2, h, 7.6, B, "r", CX[k + 1] - CX[k] - 5, WH)
+        y = [TOP + 20]
+        def put(vals, bold=False, fill=None, rgb=INK):
+            if fill:
+                c.setFillColorRGB(*fill); c.rect(M, H - y[0] - RH, E - M, RH, stroke=0, fill=1)
             for k, v in enumerate(vals):
                 if v in ("", None):
                     continue
+                f = B if bold or k in (0, 10) else p.R; w = CX[k + 1] - CX[k]; yy = y[0] + 11.8
                 if k in (3, 4):
-                    V(CX[k] + 3, y, v, sz, "l", CX[k + 1] - CX[k] - 5)
-                elif k in (0, 1, 2):
-                    V((CX[k] + CX[k + 1]) / 2, y, v, sz, "c", CX[k + 1] - CX[k] - 4)
+                    T(CX[k] + 5, yy, v, 8.4, f, "l", w - 8, rgb)
+                elif k < 3:
+                    T((CX[k] + CX[k + 1]) / 2, yy, v, 8.4, f, "c", w - 3, rgb)
                 else:
-                    V(CX[k + 1] - 3, y, v, sz, "r", CX[k + 1] - CX[k] - 5)
-        def tot(rs, lab, sz=8.8):
+                    T(CX[k + 1] - 4, yy, v, 8.4, f, "r", w - 5, rgb)
+            y[0] += RH; L(M, y[0], E, y[0], .4)
+        def tot(rs, lab, fill, rgb):
             t = ch_totals(rs)
-            put([f"{t['gr']} GR", "", m0(t["pk"]), lab, "", m0(t["kg"]) if t["kg"] else "", *(m0(t[k]) if t[k] else "" for k in ("fr", "hamali", "stat", "pf", "tot", "paid"))], sz)
+            put([f"{t['gr']} GR", "", g0(t["pk"]), lab, "", g0(t["kg"]) if t["kg"] else "", *(m0(t[k]) if t[k] else "-" for k in ("fr", "hamali", "stat", "pf", "tot", "paid"))], True, fill, rgb)
         if done:
-            tot(done, "पिछला जोड़")
-        for r in part:
+            tot(done, "Brought forward", TINT, NAVY)
+        for q, r in enumerate(part):
             n = sum(pk_num(i_.get("packages")) for i_ in r.get("items") or []); g = wt_kg(r); d_ = _lr_date(r)
             dash = lambda v: m0(num(v)) if num(v) else "-"
-            put([r["lr_no"], d_.strftime("%d-%m") if d_ else "", m0(n) if n else "", r.get("consignor"), r.get("consignee"), m0(g) if g else wtxt(r),
-                 dash(r.get("freight")), dash(r.get("hamali")), dash(r.get("stat")), dash(r.get("pf")), m0(lr_total(r)), m0(lr_total(r)) if r.get("ftype") == "Paid" else ""])
-        done += part
-        c.setFillColorRGB(.90, .91, .96); c.rect(CX[0], H - (yh + (ln[0] + 1) * RH), CX[-1] - CX[0], RH, stroke=0, fill=1)
-        for x in CX:
-            L(x, yh + ln[0] * RH, x, yh + (ln[0] + 1) * RH, .8)
-        L(CX[0], yh + ln[0] * RH, CX[-1], yh + ln[0] * RH, 1.1); L(CX[0], yh + (ln[0] + 1) * RH, CX[-1], yh + (ln[0] + 1) * RH, 1.1)
-        tot(done, "कुल जोड़" if pi == len(pages) - 1 else "यहाँ तक जोड़")
-        if pi == len(pages) - 1 and foot:
-            ln[0] += 1
-            def cost_ln(lab, v, bold=False):
-                y = yh + ln[0] * RH + 12.2; ln[0] += 1
-                V(CX[3] + 3, y, lab, 9.5); V(CX[5] - 6, y, inr(v)[:-3] if v == int(v) else inr(v), 10.5 if bold else 9.8, "r", 84)
-            for lab, v in foot:
-                cost_ln(lab, v)
-            L(CX[4], yh + ln[0] * RH, CX[5], yh + ln[0] * RH, 1.2); cost_ln("कुल", ch_cost(ch), True); L(CX[4], yh + ln[0] * RH, CX[5], yh + ln[0] * RH, 1.2)
-            if num(ch.get("adv")):
-                cost_ln("गाड़ी एडवांस", num(ch["adv"])); cost_ln("गाड़ी बाकी", round(num(ch.get("hire")) - num(ch["adv"]), 2), True)
-        fy = 826
-        fld(22, fy, "Driver Name", str(ch.get("driver") or "").split(",")[0], 215, 8.5); fld(219, fy, "Truck Supplier's", ch.get("through"), 395, 8.5); fld(399, fy, "Despatching Clerk", "", 573)
+            put([r["lr_no"], d_.strftime("%d-%m") if d_ else "", g0(n) if n else "", r.get("consignor"), r.get("consignee"), g0(g) if g else wtxt(r), dash(r.get("freight")), dash(r.get("hamali")), dash(r.get("stat")),
+                 dash(r.get("pf")), m0(lr_total(r)), m0(lr_total(r)) if r.get("ftype") == "Paid" else "-"], fill=(.975, .98, .99) if q % 2 else None)
+        done += part; last = pi == len(pages) - 1
+        tot(done, "TOTAL" if last else "Carried forward", (.87, .90, .96), NAVY)
+        if last:
+            y1 = y[0] + 14; t = ch_totals(done); two = cost and ch_cost(ch); mid = W / 2
+            def card(x0, x1, title, ls, col):
+                h = 24 + 14 * len(ls); box(x0, y1, x1, y1 + h, 5); T(x0 + 10, y1 + 14, title, 8, X_, rgb=col); L(x0 + 10, y1 + 18.5, x1 - 10, y1 + 18.5, .6, col)
+                for q, (lab, v, b) in enumerate(ls):
+                    yy = y1 + 30 + 14 * q; T(x0 + 10, yy, lab, 8.8, B if b else p.R, rgb=INK if b else GREY); T(x1 - 10, yy, m0(v), 10 if b else 9.2, B, "r", rgb=col if b else INK)
+            card(M, mid - 5 if two else mid + 40, "FREIGHT SUMMARY (RS.)", [("To Pay", t["topay"], 0), ("Paid", t["paid"], 0), ("To Be Billed", t["tbb"], 0), ("Total Freight", t["tot"], 1)], NAVY)
+            if two:
+                ls = [("Truck Hire", num(ch.get("hire")), 0), ("P.F.", num(ch.get("pfc")), 0), ("Labour", num(ch.get("lab")), 0), ("Total Expense", ch_cost(ch), 1)]
+                if num(ch.get("adv")):
+                    ls += [("Truck Advance Paid", num(ch["adv"]), 0), ("Truck Balance", round(num(ch.get("hire")) - num(ch["adv"]), 2), 1)]
+                card(mid + 5, E, "TRUCK EXPENSE (RS.)", ls, ACC)
+        for k, lab in enumerate(("Driver's Signature", "Truck Supplier", "Despatching Clerk")):
+            x = M + k * (w3 + 6); L(x + 10, 812, x + w3 - 10, 812, .7, GREY); T(x + w3 / 2, 822, lab, 7.6, B, "c", rgb=GREY)
         if os.path.exists(SIGN):
             from reportlab.lib.utils import ImageReader
-            c.drawImage(ImageReader(SIGN), 486, H - fy, 84, 24, preserveAspectRatio=True, anchor="c", mask="auto")
+            c.drawImage(ImageReader(SIGN), E - w3 + 20, H - 811, w3 - 40, 26, preserveAspectRatio=True, anchor="c", mask="auto")
         c.showPage()
     c.save()
     return buf.getvalue()
@@ -3790,7 +3749,7 @@ def challan_xlsx(ch, rows):
     from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
     wb = Workbook(); ws = wb.active; ws.title = "Challan"
     s_ = Side(style="thin", color="9E9E9E"); box = Border(left=s_, right=s_, top=s_, bottom=s_); F = lambda **k: Font(name="Arial", **k)
-    heads = ["G.R. No.", "Date", "Pkgs", "भेजने वाले", "पाने वाले", "To", "वजन (KG)", "भाड़ा", "लेबर", "S.C.", "P.F.", "कुल भाड़ा", "Paid / To Pay / TBB"]
+    heads = ["G.R. No.", "Date", "Pkgs", "Consignor", "Consignee", "To", "Weight (KG)", "Freight", "Labour", "S.C.", "P.F.", "Total", "Paid / To Pay / TBB"]
     for i, w in enumerate((10, 12, 8, 26, 26, 14, 11, 11, 9, 9, 9, 12, 16)):
         ws.column_dimensions["ABCDEFGHIJKLM"[i]].width = w
     for r, t in ((1, cfg("COMPANY_NAME").upper()), (2, f"Challan {ch['no']}   |   {fmt_d(ch.get('date'))}   |   {ch.get('frm', '')} - {ch.get('to', '')}   |   Truck {ch.get('truck', '')}"),
@@ -3814,9 +3773,9 @@ def challan_xlsx(ch, rows):
         x.font = F(bold=True); x.border = box; x.fill = PatternFill("solid", fgColor="E9ECEF")
         if i >= 7: x.number_format = "#,##0"
     k = n + 2
-    for lab, v in (("गाड़ी भाड़ा", num(ch.get("hire"))), ("P.F.", num(ch.get("pfc"))), ("लेबर", num(ch.get("lab")))):
+    for lab, v in (("Truck Hire", num(ch.get("hire"))), ("P.F.", num(ch.get("pfc"))), ("Labour", num(ch.get("lab")))):
         ws.cell(k, 4, lab).font = F(); ws.cell(k, 5, v).number_format = "#,##0"; k += 1
-    ws.cell(k, 4, "कुल खर्च").font = F(bold=True); x = ws.cell(k, 5, f"=SUM(E{k - 3}:E{k - 1})"); x.font = F(bold=True); x.number_format = "#,##0"
+    ws.cell(k, 4, "Total Expense").font = F(bold=True); x = ws.cell(k, 5, f"=SUM(E{k - 3}:E{k - 1})"); x.font = F(bold=True); x.number_format = "#,##0"
     ws.freeze_panes = "A6"; ws.page_setup.orientation = "landscape"; ws.page_setup.paperSize = ws.PAPERSIZE_A4; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.print_title_rows = "5:5"
     buf = io.BytesIO(); wb.save(buf); return buf.getvalue()
@@ -5382,9 +5341,9 @@ if page == "🚛 Truck Report":
 if page == "Naya LR":
     if st.session_state.get("edit_lr"):
         st.info(f"✏️ Edit mode: LR {st.session_state['edit_lr']} - badlav karke PDF download karein, LR apne aap update ho jaayega.")
-    st.session_state["lr_lang"] = cfg("LR_LANG", "Hindi")
-    st.radio("LR mein naam kis bhasha mein?", ["Hindi", "English"], key="lr_lang", horizontal=True, format_func={"Hindi": "हिंदी", "English": "English"}.get,
-             on_change=lambda: (set_cfg({"LR_LANG": st.session_state["lr_lang"]}), place_names.clear()))
+    st.session_state["lr_lang"] = cfg("NAME_LANG", "English")
+    st.radio("LR mein naam kis bhasha mein?", ["English", "Hindi"], key="lr_lang", horizontal=True, format_func={"Hindi": "हिंदी", "English": "English"}.get,
+             on_change=lambda: (set_cfg({"NAME_LANG": st.session_state["lr_lang"]}), place_names.clear()))
     _g = st.session_state.get("audio_gen", 0)
     st.audio_input("🎤 Mic dabake bolein, phir rok dein", key=f"mic_{_g}")
     st.file_uploader("📁 Ya voice file upload karein (WhatsApp voice note, mp3, m4a, wav, ogg, opus)",
@@ -5580,9 +5539,8 @@ if page == "Saved LR":
 
 if page == "Company Details":
     st.caption("Ye details LR aur bill par chhapti hain. Badalkar Save karein.")
-    FIELDS = [("COMPANY_HI", "Company ka naam - Hindi (LR par bada naam)", ""), ("COMPANY_NAME", "Company ka naam - English (challan, bill, report)", ""), ("TAGLINE", "LR par naam ke neeche ki line", ""),
-              ("HO_LINE", "LR par H.O. aur mobile wali line", ""), ("LR_ADDR", "LR par address wali line", ""), ("CH_ADDR", "Challan par address wali line", ""),
-              ("COMPANY_ADDRESS", "Poora address (bill, khata aur report par)", ""), ("BO_NAME", "Branch ka naam", ""), ("BO_MOBILE", "Branch ka mobile", ""),
+    FIELDS = [("COMPANY_HI", "Company ka naam - Hindi (sirf app ki screen par)", ""), ("COMPANY_NAME", "Company ka naam - English (LR, challan, bill, report)", ""), ("TAGLINE", "LR par naam ke neeche ki line", ""),
+              ("COMPANY_ADDRESS", "Poora address (LR, challan, bill aur report par)", ""), ("BO_NAME", "Branch ka naam", ""), ("BO_MOBILE", "Branch ka mobile", ""),
               ("REG_LABEL", "Number ka label (GST lene par 'GSTIN' likhein)", ""), ("GSTIN", "Transport Enrolment No. / GSTIN", ""),
               ("MOBILES", "Mobile numbers (comma se alag)", ""), ("EMAIL", "Email", ""), ("JURISDICTION", "Jurisdiction (bill par)", ""),
               ("LR_START", "Pehla G.R. No. (software se banne wala)", ""), ("CHALLAN_START", "Pehla Challan No. (software se banne wala)", ""), ("BILL_START", "Pehla bill number", ""),
